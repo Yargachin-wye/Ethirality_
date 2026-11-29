@@ -18,6 +18,7 @@ import {
   isServiceRole,
   json,
   noContent,
+  serverError,
   serviceClient,
 } from "../_shared/api.ts";
 import {
@@ -31,6 +32,12 @@ import {
 } from "../_shared/crypto.ts";
 import { ChunkPayload, RunLimits } from "../_shared/types.ts";
 import { StoredChunk, verifyRun } from "../_shared/verify.ts";
+
+const MAX_CHUNK_BYTES = 64 * 1024;
+const MAX_CHECKPOINTS = 64;
+const MAX_EVENTS = 512;
+const MAX_CHUNKS_PER_RUN = 2000;
+const MAX_STARTS_PER_HOUR = 30;
 
 function sessionSecret(): string {
   return env("RUN_SESSION_SECRET");
@@ -46,6 +53,16 @@ async function playerForUser(userId: string) {
   return data;
 }
 
+async function recentRunStarts(playerId: string): Promise<number> {
+  const { count, error } = await serviceClient()
+    .from("runs")
+    .select("run_id", { count: "exact", head: true })
+    .eq("player_id", playerId)
+    .gt("started_at", new Date(Date.now() - 3_600_000).toISOString());
+  if (error) throw error;
+  return count ?? 0;
+}
+
 async function loadRunOwned(runId: string, userId: string) {
   const { data, error } = await serviceClient()
     .from("runs")
@@ -57,17 +74,61 @@ async function loadRunOwned(runId: string, userId: string) {
   return { run: data, owned: data.players.anon_user_id === userId };
 }
 
+// ---------- nickname
+
+const NICKNAME_MAX = 16;
+
+// Returns the cleaned nickname, or null when it is empty/invalid.
+function cleanNickname(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ")
+    .trim();
+  if (v.length === 0 || [...v].length > NICKNAME_MAX) return null;
+  return v;
+}
+
+// ---------- POST /runs/nickname
+
+async function handleNickname(req: Request, userId: string): Promise<Response> {
+  const db = serviceClient();
+  const body = await req.json().catch(() => ({})) as { nickname?: string };
+  const nickname = cleanNickname(body.nickname);
+  if (nickname === null) return err(400, "bad_nickname");
+  const player = await playerForUser(userId);
+  if (player === null) {
+    const { error } = await db.from("players").insert({
+      anon_user_id: userId,
+      nickname,
+    });
+    if (error) return serverError("db_error", error);
+  } else {
+    if (player.banned_at !== null) return err(403, "player_banned");
+    if (await recentRunStarts(player.id) >= MAX_STARTS_PER_HOUR) {
+      return err(429, "rate_limited");
+    }
+    const { error } = await db.from("players").update({ nickname }).eq(
+      "id",
+      player.id,
+    );
+    if (error) return serverError("db_error", error);
+  }
+  return json({ nickname });
+}
+
 // ---------- POST /runs/start
 
 async function handleStart(req: Request, userId: string): Promise<Response> {
   const db = serviceClient();
   const body = await req.json().catch(() => ({}));
-  const { buildId, leaderboardId, nickname, deviceHash } = body as {
+  const { buildId, leaderboardId, deviceHash } = body as {
     buildId?: string;
     leaderboardId?: string;
-    nickname?: string;
     deviceHash?: string;
   };
+  const rawNickname = (body as { nickname?: unknown }).nickname;
+  const nickname = rawNickname === undefined
+    ? undefined
+    : cleanNickname(rawNickname) ?? undefined;
   if (!buildId) return err(400, "bad_request", "buildId required");
 
   await db.rpc("expire_stale_runs");
@@ -80,7 +141,7 @@ async function handleStart(req: Request, userId: string): Promise<Response> {
       .insert({ anon_user_id: userId, nickname, device_hash: deviceHash })
       .select()
       .single();
-    if (error) return err(500, "db_error", error.message);
+    if (error) return serverError("db_error", error);
     player = data;
   } else if (nickname !== undefined || deviceHash !== undefined) {
     await db.from("players").update({
@@ -118,6 +179,10 @@ async function handleStart(req: Request, userId: string): Promise<Response> {
     .maybeSingle();
   if (active) return err(409, "run_already_active", active.run_id);
 
+  if (await recentRunStarts(player.id) >= MAX_STARTS_PER_HOUR) {
+    return err(429, "rate_limited");
+  }
+
   const { data: ruleset } = await db
     .from("rulesets")
     .select("fixed_delta_time")
@@ -138,7 +203,7 @@ async function handleStart(req: Request, userId: string): Promise<Response> {
   });
   if (insErr) {
     if (insErr.code === "23505") return err(409, "run_already_active");
-    return err(500, "db_error", insErr.message);
+    return serverError("db_error", insErr);
   }
 
   return json({
@@ -158,10 +223,16 @@ async function handleChunks(
   run: Record<string, unknown>,
 ): Promise<Response> {
   const db = serviceClient();
-  const body = (await req.json().catch(() => null)) as
-    | (ChunkPayload & { hmac?: string })
-    | null;
-  if (body === null) return err(400, "bad_request");
+  const declared = Number(req.headers.get("content-length") ?? 0);
+  if (declared > MAX_CHUNK_BYTES) return err(413, "payload_too_large");
+  const raw = await req.text().catch(() => null);
+  if (raw === null) return err(400, "bad_request");
+  if (raw.length > MAX_CHUNK_BYTES) return err(413, "payload_too_large");
+  let body: (ChunkPayload & { hmac?: string }) | null = null;
+  try {
+    body = JSON.parse(raw);
+  } catch { /* handled below */ }
+  if (body === null || typeof body !== "object") return err(400, "bad_request");
   const { seq, tick, checkpoints, events, inputHistogram, prevHash, hmac } = body;
   if (
     !Number.isInteger(seq) || seq < 0 ||
@@ -169,6 +240,18 @@ async function handleChunks(
     typeof prevHash !== "string" || typeof hmac !== "string"
   ) {
     return err(400, "bad_request");
+  }
+  if (
+    (checkpoints !== undefined && !Array.isArray(checkpoints)) ||
+    (events !== undefined && !Array.isArray(events))
+  ) {
+    return err(400, "bad_request");
+  }
+  if (
+    (checkpoints?.length ?? 0) > MAX_CHECKPOINTS ||
+    (events?.length ?? 0) > MAX_EVENTS
+  ) {
+    return err(413, "payload_too_large");
   }
 
   const runId = run.run_id as string;
@@ -198,6 +281,7 @@ async function handleChunks(
       : err(409, "seq_conflict");
   }
   if (seq !== lastSeq + 1) return err(409, "seq_gap");
+  if (seq >= MAX_CHUNKS_PER_RUN) return err(413, "too_many_chunks");
   if (tick < (run.last_tick as number)) return err(409, "tick_rollback");
 
   const sessionKey = await deriveSessionKey(sessionSecret(), runId);
@@ -219,7 +303,7 @@ async function handleChunks(
   });
   if (insErr) {
     if (insErr.code === "23505") return err(409, "seq_conflict");
-    return err(500, "db_error", insErr.message);
+    return serverError("db_error", insErr);
   }
   await db
     .from("runs")
@@ -391,6 +475,10 @@ Deno.serve(async (req) => {
       return await handleStart(req, user.userId);
     }
 
+    if (req.method === "POST" && parts[0] === "nickname") {
+      return await handleNickname(req, user.userId);
+    }
+
     const runId = parts[0];
     if (!runId) return err(404, "not_found");
     const { run, owned } = await loadRunOwned(runId, user.userId);
@@ -409,6 +497,6 @@ Deno.serve(async (req) => {
     }
     return err(404, "not_found");
   } catch (e) {
-    return err(500, "internal", e instanceof Error ? e.message : String(e));
+    return serverError("internal", e);
   }
 });

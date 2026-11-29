@@ -4,7 +4,7 @@
 // Top-100 of verified entries plus the caller's own entry and rank.
 // Entries whose run was moved to `review` by the cron scan are hidden.
 
-import { authedUser, err, json, serviceClient } from "../_shared/api.ts";
+import { authedUser, err, json, serverError, serviceClient } from "../_shared/api.ts";
 
 const MAX_LIMIT = 100;
 // Naive per-isolate rate limit: 30 req/min per auth subject. Edge isolates are
@@ -73,7 +73,7 @@ Deno.serve(async (req) => {
       .eq("runs.verdict", "verified")
       .order("height_units", { ascending: false })
       .range(offset, offset + limit - 1);
-    if (error) return err(500, "db_error", error.message);
+    if (error) return serverError("db_error", error);
 
     const top = (rows ?? []).map((r, i) => ({
       rank: offset + i + 1,
@@ -121,6 +121,6 @@ Deno.serve(async (req) => {
       self,
     }, 200, { "Cache-Control": "public, max-age=30" });
   } catch (e) {
-    return err(500, "internal", e instanceof Error ? e.message : String(e));
+    return serverError("internal", e);
   }
 });

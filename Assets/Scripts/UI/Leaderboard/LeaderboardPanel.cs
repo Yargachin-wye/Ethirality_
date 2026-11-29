@@ -81,6 +81,115 @@ namespace UI.LeaderboardPanel
             else AutoWire();
             base.Awake();
             if (closeBtn != null) closeBtn.onClick.AddListener(Close);
+            EnsureNicknameUi();
+        }
+
+        [SerializeField] private TMP_InputField nicknameInput;
+        [SerializeField] private Button nicknameSaveBtn;
+        private TMP_Text nicknameSaveLabel;
+        private bool savingNickname;
+
+        private void EnsureNicknameUi()
+        {
+            if (nicknameInput == null)
+            {
+                var root = (RectTransform)panel.transform;
+                var go = new GameObject("NicknameInput", typeof(RectTransform), typeof(Image), typeof(TMP_InputField));
+                go.transform.SetParent(root, false);
+                var rt = (RectTransform)go.transform;
+                rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0f);
+                rt.pivot = new Vector2(0.5f, 0f);
+                rt.anchoredPosition = new Vector2(-70, 120);
+                rt.sizeDelta = new Vector2(320, 50);
+                go.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.15f);
+
+                var viewport = new GameObject("Viewport", typeof(RectMask2D)).GetComponent<RectTransform>();
+                viewport.SetParent(rt, false);
+                viewport.anchorMin = Vector2.zero;
+                viewport.anchorMax = Vector2.one;
+                viewport.offsetMin = new Vector2(10, 4);
+                viewport.offsetMax = new Vector2(-10, -4);
+
+                var text = CreateInputText("Text", viewport, Color.white);
+                text.text = "";
+                var ph = CreateInputText("Placeholder", viewport, new Color(1f, 1f, 1f, 0.45f));
+                ph.text = PlayerNickname.Placeholder;
+                ph.fontStyle = FontStyles.Italic;
+
+                nicknameInput = go.GetComponent<TMP_InputField>();
+                nicknameInput.textViewport = viewport;
+                nicknameInput.textComponent = text;
+                nicknameInput.placeholder = ph;
+                nicknameInput.characterLimit = PlayerNickname.MaxLength;
+            }
+            if (nicknameSaveBtn == null)
+            {
+                var root = (RectTransform)panel.transform;
+                var go = new GameObject("NicknameSaveBtn", typeof(RectTransform), typeof(Image), typeof(Button));
+                go.transform.SetParent(root, false);
+                var rt = (RectTransform)go.transform;
+                rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0f);
+                rt.pivot = new Vector2(0.5f, 0f);
+                rt.anchoredPosition = new Vector2(190, 120);
+                rt.sizeDelta = new Vector2(180, 50);
+                go.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.15f);
+                nicknameSaveBtn = go.GetComponent<Button>();
+                var label = RunResultText.Create(rt, "Label", 0, 50);
+                label.text = "Сохранить";
+                label.raycastTarget = false;
+            }
+            nicknameSaveLabel = nicknameSaveBtn.GetComponentInChildren<TMP_Text>();
+            nicknameSaveBtn.onClick.AddListener(SaveNickname);
+        }
+
+        private static TMP_Text CreateInputText(string name, RectTransform parent, Color color)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = rt.offsetMax = Vector2.zero;
+            var t = go.AddComponent<TextMeshProUGUI>();
+            t.fontSize = 24;
+            t.color = color;
+            t.alignment = TextAlignmentOptions.MidlineLeft;
+            t.enableWordWrapping = false;
+            return t;
+        }
+
+        private void SaveNickname()
+        {
+            if (!IsActive || savingNickname) return;
+            AudioManager.Instance.PlayUISound(AudioConst.UiClick);
+            string nick = PlayerNickname.Clean(nicknameInput.text);
+            if (nick.Length == 0)
+            {
+                statusText.text = "Введите никнейм";
+                return;
+            }
+            StartCoroutine(SaveNicknameRoutine(nick));
+        }
+
+        private IEnumerator SaveNicknameRoutine(string nick)
+        {
+            savingNickname = true;
+            nicknameSaveBtn.interactable = false;
+            statusText.text = "Сохранение никнейма…";
+            bool ok = false;
+            var client = LeaderboardClient.Instance;
+            if (client != null)
+                yield return client.StartCoroutine(PlayerNickname.SaveAsync(nick, v => ok = v));
+            savingNickname = false;
+            nicknameSaveBtn.interactable = true;
+            if (!IsActive) yield break;
+            if (!ok)
+            {
+                statusText.text = "Не удалось сохранить никнейм";
+                yield break;
+            }
+            nicknameInput.text = nick;
+            Refresh();
         }
 
         protected override void OnPanelDisable()
@@ -89,6 +198,7 @@ namespace UI.LeaderboardPanel
 
         protected override void OnPanelEnable()
         {
+            if (nicknameInput != null) nicknameInput.text = PlayerNickname.Current;
             Refresh();
         }
 
@@ -186,7 +296,7 @@ namespace UI.LeaderboardPanel
 
         private static string FormatEntry(int rank, string nickname, long heightUnits)
         {
-            string name = string.IsNullOrEmpty(nickname) ? "Игрок" : nickname;
+            string name = string.IsNullOrEmpty(nickname) ? PlayerNickname.Placeholder : nickname;
             return $"{rank}. {name} - {RunResultText.Height(heightUnits)}";
         }
 

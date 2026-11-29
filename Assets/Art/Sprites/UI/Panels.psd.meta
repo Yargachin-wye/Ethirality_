@@ -207,7 +207,7 @@ TextureImporter:
       edges: []
       weights: []
     - serializedVersion: 2
-      name: SQ_Panels_4
+      name: SQ_Panels_1
       rect:
         serializedVersion: 2
         x: 0
@@ -228,7 +228,7 @@ TextureImporter:
       edges: []
       weights: []
     - serializedVersion: 2
-      name: SQ_Panels_5
+      name: SQ_Panels_2
       rect:
         serializedVersion: 2
         x: 34
@@ -249,7 +249,7 @@ TextureImporter:
       edges: []
       weights: []
     - serializedVersion: 2
-      name: SQ_Panels_6
+      name: SQ_Panels_3
       rect:
         serializedVersion: 2
         x: 68
@@ -269,6 +269,27 @@ TextureImporter:
       indices: 
       edges: []
       weights: []
+    - serializedVersion: 2
+      name: SQ_Panels_4
+      rect:
+        serializedVersion: 2
+        x: 34
+        y: 34
+        width: 32
+        height: 32
+      alignment: 0
+      pivot: {x: 0, y: 0}
+      border: {x: 2, y: 2, z: 2, w: 2}
+      outline: []
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 2fbe80252ccdc5645b79e9e891936e37
+      internalID: 1660452384
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
     outline: []
     physicsShape: []
     bones: []
@@ -284,9 +305,10 @@ TextureImporter:
       Panels_1: -879173619
       Panels_2: -1479181370
       Panels_3: 1852273915
-      SQ_Panels_4: -1915452481
-      SQ_Panels_5: -1105186917
-      SQ_Panels_6: 1322569758
+      SQ_Panels_1: -1915452481
+      SQ_Panels_2: -1105186917
+      SQ_Panels_3: 1322569758
+      SQ_Panels_4: 1660452384
   mipmapLimitGroupName: 
   pSDRemoveMatte: 0
   userData: 

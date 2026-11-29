@@ -65,10 +65,10 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u041D\u0435 \u0438\u0433\u0440\u043E\u043A"
+  m_text: "\u0438\u043C\u044F name"
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 5e862009e95b9094ba0aa890cfe861bf, type: 2}
-  m_sharedMaterial: {fileID: -5492682625088862838, guid: 5e862009e95b9094ba0aa890cfe861bf, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: 3bbf45ecd8ffeab49944ddbcc5761d0f, type: 2}
+  m_sharedMaterial: {fileID: 1256495664277933732, guid: 3bbf45ecd8ffeab49944ddbcc5761d0f, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []

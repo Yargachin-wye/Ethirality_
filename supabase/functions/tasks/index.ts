@@ -6,7 +6,7 @@
 // S4: device_hash on >2 accounts in the top    -> review all
 // S5 (GA vs DB population reconcile) is manual per TZ — not implemented here.
 
-import { err, isServiceRole, json, serviceClient } from "../_shared/api.ts";
+import { err, isServiceRole, json, serverError, serviceClient } from "../_shared/api.ts";
 
 interface Flag {
   leaderboardId: string;
@@ -103,7 +103,10 @@ async function scanBoard(boardId: string, flags: Flag[]): Promise<void> {
   // S4: same device_hash on >2 player accounts in the top
   const byDevice = new Map<string, typeof entries>();
   for (const e of entries) {
-    const dh = (e.players as { device_hash: string | null }).device_hash;
+    const joined = e.players as unknown as
+      | { device_hash: string | null }
+      | { device_hash: string | null }[];
+    const dh = (Array.isArray(joined) ? joined[0] : joined)?.device_hash;
     if (!dh) continue;
     const list = byDevice.get(dh) ?? [];
     list.push(e);
@@ -151,6 +154,6 @@ Deno.serve(async (req) => {
     }
     return json({ scanned: boards?.length ?? 0, flagged: seen.size });
   } catch (e) {
-    return err(500, "internal", e instanceof Error ? e.message : String(e));
+    return serverError("internal", e);
   }
 });

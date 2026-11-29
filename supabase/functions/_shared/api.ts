@@ -44,12 +44,17 @@ export async function authedUser(req: Request): Promise<AuthedUser | null> {
 export function isServiceRole(req: Request): boolean {
   const auth = req.headers.get("Authorization");
   if (!auth?.startsWith("Bearer ")) return false;
-  try {
-    const payload = JSON.parse(atob(auth.slice(7).split(".")[1]));
-    return payload.role === "service_role";
-  } catch {
-    return false;
-  }
+  const expected = new TextEncoder().encode(env("SUPABASE_SERVICE_ROLE_KEY"));
+  const given = new TextEncoder().encode(auth.slice(7));
+  let diff = expected.length ^ given.length;
+  for (let i = 0; i < expected.length; i++) diff |= expected[i] ^ (given[i] ?? 0);
+  return diff === 0;
+}
+
+// Logs the real error server-side; the client only gets a generic code.
+export function serverError(code: "db_error" | "internal", e: unknown): Response {
+  console.error(code, e);
+  return err(500, code);
 }
 
 export function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
