@@ -48,9 +48,9 @@ Deno.serve(async (req) => {
     if (boardId === "current") {
       const { data } = await db
         .from("leaderboards")
-        .select("id, ruleset_id, seed, status, closes_at")
+        .select("id, ruleset_id, seed, status, opens_at, closes_at")
         .eq("status", "open")
-        .order("closes_at", { ascending: false })
+        .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
       board = data;
@@ -58,7 +58,7 @@ Deno.serve(async (req) => {
     } else {
       const { data } = await db
         .from("leaderboards")
-        .select("id, ruleset_id, seed, status, closes_at")
+        .select("id, ruleset_id, seed, status, opens_at, closes_at")
         .eq("id", boardId)
         .maybeSingle();
       board = data;

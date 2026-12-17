@@ -97,6 +97,8 @@ namespace Leaderboard
             var client = LeaderboardClient.Instance;
             if (client == null || !client.Configured || !client.IsSignedIn)
             {
+                Debug.LogWarning($"RankedRunService start skipped: client={(client != null)} " +
+                    $"configured={client?.Configured} signedIn={client?.IsSignedIn}");
                 SetStatus(RankedRunStatus.Failed);
                 done(false);
                 yield break;
@@ -114,6 +116,7 @@ namespace Leaderboard
             yield return client.SignedPost("runs/start", body.ToString(), r => result = r);
             if (result == null || !result.ok)
             {
+                Debug.LogWarning($"RankedRunService runs/start failed: {result?.status} {result?.error} {result?.body}");
                 SetStatus(RankedRunStatus.Failed);
                 done(false);
                 yield break;

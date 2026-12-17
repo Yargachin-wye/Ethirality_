@@ -175,6 +175,9 @@ async function handleStart(req: Request, userId: string): Promise<Response> {
     .limit(1);
   const board = boards?.[0];
   if (!board) return err(409, "no_open_leaderboard");
+  if (board.opens_at && new Date(board.opens_at) > new Date()) {
+    return err(409, "leaderboard_not_started");
+  }
   if (board.closes_at && new Date(board.closes_at) < new Date()) {
     return err(409, "leaderboard_closed");
   }

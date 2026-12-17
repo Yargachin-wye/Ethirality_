@@ -39,6 +39,12 @@ namespace UI.LeaderboardPanel
         [SerializeField] private TMP_Text slotTemplate;
         [SerializeField] private RectTransform contentRoot;
         [SerializeField] private Button closeBtn;
+        // Countdown: "until season start" before opens_at, "until season end" after.
+        [SerializeField] private TMP_Text timerText;
+
+        private DateTime? seasonOpensUtc;
+        private DateTime? seasonClosesUtc;
+        private string lastTimerText;
 
         private readonly List<TMP_Text> regularSlots = new List<TMP_Text>();
 
@@ -48,6 +54,7 @@ namespace UI.LeaderboardPanel
             public string ruleset_id;
             public int seed;
             public string status;
+            public string opens_at;
             public string closes_at;
         }
 
@@ -82,6 +89,47 @@ namespace UI.LeaderboardPanel
             base.Awake();
             if (closeBtn != null) closeBtn.onClick.AddListener(Close);
             EnsureNicknameUi();
+            if (timerText == null)
+            {
+                timerText = RunResultText.Create(panel.transform, "Timer", 135, 30);
+                timerText.fontSizeMax = timerText.fontSize = 22;
+            }
+            timerText.gameObject.SetActive(false);
+        }
+
+        private void Update()
+        {
+            if (!IsActive || timerText == null) return;
+            UpdateTimer();
+        }
+
+        private static DateTime? ParseUtc(string s) =>
+            !string.IsNullOrEmpty(s) && DateTime.TryParse(s,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal, out var d) ? d : (DateTime?)null;
+
+        private static string FormatSpan(TimeSpan t)
+        {
+            if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+            return t.TotalDays >= 1
+                ? $"{(int)t.TotalDays}д {t.Hours:00}:{t.Minutes:00}:{t.Seconds:00}"
+                : $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}";
+        }
+
+        private void UpdateTimer()
+        {
+            var now = DateTime.UtcNow;
+            string text = null;
+            if (seasonOpensUtc.HasValue && now < seasonOpensUtc.Value)
+                text = $"До начала сезона: {FormatSpan(seasonOpensUtc.Value - now)}";
+            else if (seasonClosesUtc.HasValue)
+                text = now < seasonClosesUtc.Value
+                    ? $"До конца сезона: {FormatSpan(seasonClosesUtc.Value - now)}"
+                    : "Сезон завершён";
+            if (text == lastTimerText) return;
+            lastTimerText = text;
+            timerText.gameObject.SetActive(text != null);
+            if (text != null) timerText.text = text;
         }
 
         [SerializeField] private TMP_InputField nicknameInput;
@@ -205,6 +253,9 @@ namespace UI.LeaderboardPanel
         private void Refresh()
         {
             ClearSlots();
+            seasonOpensUtc = seasonClosesUtc = null;
+            lastTimerText = null;
+            if (timerText != null) timerText.gameObject.SetActive(false);
             var client = LeaderboardClient.Instance;
             string boardId = RankedRunService.Current != null
                 ? RankedRunService.Current.leaderboardId
@@ -246,6 +297,10 @@ namespace UI.LeaderboardPanel
             }
             var board = parsed.leaderboard;
             titleText.text = $"{board.ruleset_id} · seed {board.seed}";
+            seasonOpensUtc = ParseUtc(board.opens_at);
+            seasonClosesUtc = board.status == "open" ? ParseUtc(board.closes_at) : null;
+            lastTimerText = null;
+            UpdateTimer();
             if (board.status != "open")
             {
                 statusText.text = board.status == "archived"
@@ -314,6 +369,7 @@ namespace UI.LeaderboardPanel
         {
             if (titleText == null) titleText = FindText("Title");
             if (statusText == null) statusText = FindText("Status");
+            if (timerText == null) timerText = FindText("Timer");
             if (closeBtn == null)
                 closeBtn = panel.transform.Find("CloseBtn")?.GetComponent<Button>();
             if (topSlots == null || topSlots.Length != TopCount) topSlots = new TMP_Text[TopCount];
