@@ -30,10 +30,18 @@ import {
   sha256Hex,
   timingSafeEqualHex,
 } from "../_shared/crypto.ts";
-import { ChunkPayload, RunLimits } from "../_shared/types.ts";
-import { StoredChunk, verifyRun } from "../_shared/verify.ts";
+import {
+  decryptEnvelope,
+  isEnvelope,
+  LogEnvelope,
+  loadPrivateKey,
+} from "../_shared/logcrypto.ts";
+import { limitsFromBoard } from "../_shared/limits.ts";
+import { ChunkPayload } from "../_shared/types.ts";
+import { verifyQuick } from "../_shared/verify.ts";
 
 const MAX_CHUNK_BYTES = 64 * 1024;
+const MAX_ENVELOPE_BYTES = 128 * 1024; // base64 + RSA wrap overhead on top of the chunk
 const MAX_CHECKPOINTS = 64;
 const MAX_EVENTS = 512;
 const MAX_CHUNKS_PER_RUN = 2000;
@@ -227,11 +235,27 @@ async function handleChunks(
   if (declared > MAX_CHUNK_BYTES) return err(413, "payload_too_large");
   const raw = await req.text().catch(() => null);
   if (raw === null) return err(400, "bad_request");
-  if (raw.length > MAX_CHUNK_BYTES) return err(413, "payload_too_large");
+  if (raw.length > MAX_ENVELOPE_BYTES) return err(413, "payload_too_large");
   let body: (ChunkPayload & { hmac?: string }) | null = null;
+  let envelope: LogEnvelope | null = null;
   try {
-    body = JSON.parse(raw);
-  } catch { /* handled below */ }
+    const parsed = JSON.parse(raw);
+    if (isEnvelope(parsed)) {
+      envelope = parsed;
+      const privateKey = loadPrivateKey();
+      if (privateKey === null) return err(500, "log_key_missing");
+      const plain = await decryptEnvelope(parsed, await privateKey);
+      if (plain.length > MAX_CHUNK_BYTES) return err(413, "payload_too_large");
+      body = JSON.parse(plain);
+    } else {
+      if (loadPrivateKey() !== null) return err(400, "encryption_required");
+      if (raw.length > MAX_CHUNK_BYTES) return err(413, "payload_too_large");
+      body = parsed;
+    }
+  } catch {
+    // unparsable JSON or an envelope that fails RSA/MAC/padding checks
+    return err(400, "bad_request");
+  }
   if (body === null || typeof body !== "object") return err(400, "bad_request");
   const { seq, tick, checkpoints, events, inputHistogram, prevHash, hmac } = body;
   if (
@@ -294,10 +318,13 @@ async function handleChunks(
   const hmacOk = timingSafeEqualHex(hmac.toLowerCase(), expectedHmac);
   if (!hmacOk) return err(401, "bad_hmac");
 
+  // The log is stored exactly as the client sealed it; plaintext only exists
+  // for servers running without RUN_LOG_PRIVATE_KEY.
   const { error: insErr } = await db.from("run_chunks").insert({
     run_id: runId,
     seq,
-    payload: { ...chunkCore, prevHash }, // P10 needs prevHash back at finish
+    payload: envelope === null ? { ...chunkCore, prevHash } : null, // P10 needs prevHash back
+    envelope,
     hmac_ok: hmacOk,
     chunk_hash: chunkHash,
   });
@@ -305,9 +332,24 @@ async function handleChunks(
     if (insErr.code === "23505") return err(409, "seq_conflict");
     return serverError("db_error", insErr);
   }
+
+  // Aggregates for the quick /finish check; only finite samples count.
+  const ys = chunkCore.checkpoints.map((c) => c?.y).filter(
+    (y): y is number => typeof y === "number" && Number.isFinite(y),
+  );
+  const prevMax = run.max_y as number | null;
+  const chunkMax = ys.length > 0 ? Math.max(...ys) : null;
   await db
     .from("runs")
-    .update({ last_tick: Math.max(run.last_tick as number, Math.floor(tick)) })
+    .update({
+      last_tick: Math.max(run.last_tick as number, Math.floor(tick)),
+      chunk_count: seq + 1,
+      last_chunk_hash: chunkHash,
+      start_y: seq === 0 && Number.isFinite(chunkCore.checkpoints[0]?.y)
+        ? chunkCore.checkpoints[0].y
+        : run.start_y ?? null,
+      max_y: prevMax === null ? chunkMax : chunkMax === null ? prevMax : Math.max(prevMax, chunkMax),
+    })
     .eq("run_id", runId);
   return noContent();
 }
@@ -374,42 +416,28 @@ async function handleFinish(
     return err(410, "run_expired");
   }
 
-  const { data: chunkRows } = await db
-    .from("run_chunks")
-    .select("seq, payload, chunk_hash")
-    .eq("run_id", runId)
-    .order("seq", { ascending: true });
-  const chunks: StoredChunk[] = (chunkRows ?? []).map((r) => ({
-    seq: r.seq as number,
-    payload: r.payload as ChunkPayload,
-    hash: r.chunk_hash as string,
-  }));
-
   const { data: board } = await db
     .from("leaderboards")
     .select("*, rulesets!inner(*)")
     .eq("id", run.leaderboard_id)
     .single();
-  const rs = board?.rulesets;
-  const limits: RunLimits = {
-    rulesetId: board?.ruleset_id,
-    allowedUpgradeIds: rs?.allowed_upgrade_ids ?? [],
-    fixedDeltaTime: rs?.fixed_delta_time ?? 0.02,
-    maxVerticalSpeed: rs?.max_vertical_speed ?? 30,
-    maxHp: rs?.max_hp ?? 100,
-    maxSessionSeconds: board?.max_session_seconds ?? 7200,
-    maxPauseSeconds: board?.max_pause_seconds ?? 900,
-    minHistogramRunSeconds: 30,
-    heightToleranceUnits: 100, // +-1 game unit around checkpoint-derived height
-  };
+  const limits = limitsFromBoard(board);
 
   const sessionKey = await deriveSessionKey(sessionSecret(), runId);
   const wallElapsedSeconds =
     (new Date(closed.finished_at as string).getTime() -
       new Date(run.started_at as string).getTime()) / 1000;
 
-  const result = verifyRun({
-    chunks,
+  // Quick checks only; the full pass over the decrypted log runs later in
+  // tasks/deep-verify (deep_status stays 'pending').
+  const result = verifyQuick({
+    summary: {
+      chunkCount: (closed.chunk_count as number) ?? 0,
+      lastChunkHash: (closed.last_chunk_hash as string | null) ?? null,
+      lastChunkTick: run.last_tick as number,
+      startY: (closed.start_y as number | null) ?? null,
+      maxY: (closed.max_y as number | null) ?? null,
+    },
     finish: {
       tick: body.tick,
       heightUnits: body.heightUnits,

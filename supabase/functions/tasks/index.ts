@@ -5,8 +5,16 @@
 // S3: input histogram flat/zero vs median      -> review
 // S4: device_hash on >2 accounts in the top    -> review all
 // S5 (GA vs DB population reconcile) is manual per TZ — not implemented here.
+//   POST /tasks/deep-verify  (cron every few minutes, service_role only)
+// Decrypts the stored logs of finished+verified runs and runs the full P1-P10
+// pass: hard failures -> rejected (entry revoked), heuristics -> review.
 
-import { err, isServiceRole, json, serverError, serviceClient } from "../_shared/api.ts";
+import { env, err, isServiceRole, json, serverError, serviceClient } from "../_shared/api.ts";
+import { deriveSessionKey, genesisHash } from "../_shared/crypto.ts";
+import { limitsFromBoard } from "../_shared/limits.ts";
+import { decryptEnvelope, LogEnvelope, loadPrivateKey } from "../_shared/logcrypto.ts";
+import { ChunkPayload } from "../_shared/types.ts";
+import { StoredChunk, verifyDeep } from "../_shared/verify.ts";
 
 interface Flag {
   leaderboardId: string;
@@ -78,14 +86,10 @@ async function scanBoard(boardId: string, flags: Flag[]): Promise<void> {
   // dominant-kind share far below the board median (suspiciously flat input)
   const shares: { e: (typeof entries)[number]; total: number; dom: number }[] = [];
   for (const e of entries) {
-    const { data: chunks } = await db
-      .from("run_chunks")
-      .select("payload")
-      .eq("run_id", e.run_id);
+    const chunks = await loadChunks(e.run_id as string, loadPrivateKey());
     const hist: Record<string, number> = {};
-    for (const c of chunks ?? []) {
-      const h = (c.payload as { inputHistogram?: Record<string, number> })
-        .inputHistogram ?? {};
+    for (const c of chunks) {
+      const h = c.payload.inputHistogram ?? {};
       for (const [k, v] of Object.entries(h)) hist[k] = (hist[k] ?? 0) + v;
     }
     const total = Object.values(hist).reduce((a, b) => a + b, 0);
@@ -121,14 +125,122 @@ async function scanBoard(boardId: string, flags: Flag[]): Promise<void> {
   }
 }
 
+// ---------- deep-verify: full check of finished runs over the decrypted log
+
+const DEEP_BATCH = 25;
+
+async function loadChunks(
+  runId: string,
+  privateKey: Promise<CryptoKey> | null,
+): Promise<StoredChunk[]> {
+  const { data, error } = await serviceClient()
+    .from("run_chunks")
+    .select("seq, payload, envelope, chunk_hash")
+    .eq("run_id", runId)
+    .order("seq", { ascending: true });
+  if (error) throw error;
+  const out: StoredChunk[] = [];
+  for (const r of data ?? []) {
+    let payload = r.payload as ChunkPayload | null;
+    if (payload === null) {
+      if (privateKey === null) throw new Error("log_key_missing");
+      payload = JSON.parse(
+        await decryptEnvelope(r.envelope as LogEnvelope, await privateKey),
+      ) as ChunkPayload;
+    }
+    out.push({ seq: r.seq as number, payload, hash: r.chunk_hash as string });
+  }
+  return out;
+}
+
+async function deepVerify(): Promise<Response> {
+  const db = serviceClient();
+  const privateKey = loadPrivateKey();
+  const { data: runs, error } = await db
+    .from("runs")
+    .select("*")
+    .eq("status", "finished")
+    .eq("verdict", "verified")
+    .eq("deep_status", "pending")
+    .order("finished_at", { ascending: true })
+    .limit(DEEP_BATCH);
+  if (error) return serverError("db_error", error);
+
+  const boards = new Map<string, ReturnType<typeof limitsFromBoard>>();
+  const tally = { checked: 0, ok: 0, rejected: 0, review: 0, error: 0 };
+
+  for (const run of runs ?? []) {
+    const runId = run.run_id as string;
+    try {
+      let limits = boards.get(run.leaderboard_id);
+      if (!limits) {
+        const { data: board } = await db
+          .from("leaderboards")
+          .select("*, rulesets!inner(*)")
+          .eq("id", run.leaderboard_id)
+          .single();
+        limits = limitsFromBoard(board);
+        boards.set(run.leaderboard_id, limits);
+      }
+      const sessionKey = await deriveSessionKey(env("RUN_SESSION_SECRET"), runId);
+      const result = verifyDeep({
+        chunks: await loadChunks(runId, privateKey),
+        finish: {
+          tick: run.last_tick as number,
+          heightUnits: run.claimed_height as number,
+          endReason: (run.end_reason as string | null) ?? "unknown",
+          lastHash: run.last_chunk_hash as string,
+        },
+        wallElapsedSeconds:
+          (new Date(run.finished_at as string).getTime() -
+            new Date(run.started_at as string).getTime()) / 1000,
+        genesisHash: await genesisHash(runId, sessionKey),
+        limits,
+      });
+      const base = { deep_status: "done", deep_checked_at: new Date().toISOString() };
+      tally.checked++;
+      if (result.outcome === "ok") {
+        tally.ok++;
+        await db.from("runs").update(base).eq("run_id", runId);
+      } else if (result.outcome === "rejected") {
+        tally.rejected++;
+        await db.from("runs").update({
+          ...base,
+          verdict: "rejected",
+          reject_reason: `deep ${result.reason}`,
+          verified_height: null,
+        }).eq("run_id", runId);
+        await db.rpc("revoke_entry", { p_run_id: runId });
+      } else {
+        tally.review++;
+        await db.from("runs").update({
+          ...base,
+          verdict: "review",
+          reject_reason: `deep ${result.reasons.join("; ")}`,
+        }).eq("run_id", runId);
+      }
+    } catch (e) {
+      // undecryptable/missing log: leave the verdict, mark for an admin
+      console.error("deep-verify", runId, e);
+      tally.error++;
+      await db.from("runs").update({
+        deep_status: "error",
+        deep_checked_at: new Date().toISOString(),
+      }).eq("run_id", runId);
+    }
+  }
+  return json(tally);
+}
+
 Deno.serve(async (req) => {
   try {
     const parts = new URL(req.url).pathname.split("/").filter(Boolean);
     if (parts[0] === "tasks") parts.shift();
-    if (req.method !== "POST" || parts[0] !== "review-scan") {
+    if (req.method !== "POST" || !["review-scan", "deep-verify"].includes(parts[0])) {
       return err(404, "not_found");
     }
     if (!isServiceRole(req)) return err(403, "forbidden");
+    if (parts[0] === "deep-verify") return await deepVerify();
 
     const db = serviceClient();
     const { data: boards } = await db

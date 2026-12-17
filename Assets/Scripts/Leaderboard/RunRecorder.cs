@@ -213,7 +213,8 @@ namespace Leaderboard
             var client = LeaderboardClient.Instance;
             if (client != null)
                 client.Enqueue($"runs/{_session.runId}/chunks",
-                    RunChunkJson.ChunkToCanonical(_current), _session.expiresAtUtc);
+                    RunLogCrypto.Seal(RunChunkJson.ChunkToCanonical(_current), client.LogPublicKey),
+                    _session.expiresAtUtc);
             _seq++;
             _chunkStartTick = _current.tick;
             _prevHash = _lastHash;

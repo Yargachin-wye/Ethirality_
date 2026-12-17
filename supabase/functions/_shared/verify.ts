@@ -159,7 +159,9 @@ function p10Chain(input: VerifyInput): string | null {
 
 // ---------- the individual checks
 
-function p1Speedhack(input: VerifyInput): string | null {
+function p1Speedhack(
+  input: Pick<VerifyInput, "finish" | "wallElapsedSeconds" | "limits">,
+): string | null {
   const { finish, wallElapsedSeconds, limits } = input;
   if (!isFiniteNum(finish.tick) || finish.tick < 0) return "finish tick invalid";
   const reported = finish.tick * limits.fixedDeltaTime;
@@ -307,19 +309,30 @@ function p6Upgrades(input: VerifyInput): string | null {
 }
 
 function p7ClaimedHeight(input: VerifyInput): string | null {
-  const { finish, limits } = input;
   const cps = allCheckpoints(input.chunks);
+  const startY = cps.length > 0 ? cps[0].y : null;
+  let maxY = startY;
+  for (const c of cps) maxY = Math.max(maxY ?? c.y, c.y);
+  return claimedHeightError(input.finish.heightUnits, startY, maxY, input.limits);
+}
+
+// Shared by the full P7 and the quick finish check, which only has the
+// start/max y accumulated at chunk ingest.
+function claimedHeightError(
+  heightUnits: number,
+  startY: number | null,
+  maxY: number | null,
+  limits: RunLimits,
+): string | null {
+  const finish = { heightUnits };
   if (!isFiniteNum(finish.heightUnits) || finish.heightUnits < 0) {
     return "claimed height invalid";
   }
-  if (cps.length === 0) {
+  if (startY === null || maxY === null) {
     return finish.heightUnits > limits.heightToleranceUnits
       ? "claimed height without checkpoints"
       : null;
   }
-  const startY = cps[0].y;
-  let maxY = startY;
-  for (const c of cps) maxY = Math.max(maxY, c.y);
   const computed = Math.floor((maxY - startY) * UNITS_PER_HEIGHT);
   // Checkpoints are ~2s apart, so the true peak can exceed the sampled maximum
   // by up to about a second of maximum climb speed.
@@ -365,4 +378,77 @@ export function verifyRun(input: VerifyInput): VerifyResult {
     }
   }
   return { verdict: "verified", verifiedHeight: input.finish.heightUnits };
+}
+
+// ---------- quick check at /finish
+
+// Per-run aggregates accumulated at chunk ingest, so /finish never has to
+// load or decrypt the stored chunks.
+export interface RunSummary {
+  chunkCount: number;
+  lastChunkHash: string | null;
+  lastChunkTick: number;
+  startY: number | null;
+  maxY: number | null;
+}
+
+export interface QuickVerifyInput {
+  summary: RunSummary;
+  finish: FinishPayload;
+  wallElapsedSeconds: number;
+  genesisHash: string;
+  limits: RunLimits;
+}
+
+// O(1) checks: the chunk chain itself (seq, prevHash, HMAC, tick order) is
+// enforced while chunks arrive, so only the cheap whole-run facts remain.
+export function verifyQuick(input: QuickVerifyInput): VerifyResult {
+  const { summary, finish, limits } = input;
+  const expectedLast = summary.chunkCount > 0
+    ? summary.lastChunkHash
+    : input.genesisHash;
+  const checks: [string, () => string | null][] = [
+    ["P1", () => p1Speedhack(input)],
+    ["P10", () => {
+      if (finish.lastHash !== expectedLast) return "lastHash does not match last chunk";
+      if (finish.tick < summary.lastChunkTick) return "finish tick before last chunk";
+      return null;
+    }],
+    ["P7", () => claimedHeightError(finish.heightUnits, summary.startY, summary.maxY, limits)],
+  ];
+  for (const [code, check] of checks) {
+    const reason = check();
+    if (reason !== null) {
+      return { verdict: "rejected", rejectReason: `${code}: ${reason}` };
+    }
+  }
+  return { verdict: "verified", verifiedHeight: finish.heightUnits };
+}
+
+// ---------- deep check over the stored (decrypted) log
+
+export type DeepResult =
+  | { outcome: "ok" }
+  | { outcome: "rejected"; reason: string }
+  | { outcome: "review"; reasons: string[] };
+
+// Hard failures reject the run. The gameplay heuristics (pauses, hp, dash,
+// upgrades, histogram) only flag it for review, so a false positive hides a
+// run for a moderator instead of silently deleting an honest result.
+export function verifyDeep(input: VerifyInput): DeepResult {
+  const hard = verifyRun(input);
+  if (hard.verdict === "rejected") return { outcome: "rejected", reason: hard.rejectReason };
+  const soft: [string, (i: VerifyInput) => string | null][] = [
+    ["P2", p2PauseAndDuration],
+    ["P4", p4Resources],
+    ["P5", p5MovementState],
+    ["P6", p6Upgrades],
+    ["P8", p8Histogram],
+  ];
+  const reasons: string[] = [];
+  for (const [code, check] of soft) {
+    const reason = check(input);
+    if (reason !== null) reasons.push(`${code}: ${reason}`);
+  }
+  return reasons.length > 0 ? { outcome: "review", reasons } : { outcome: "ok" };
 }

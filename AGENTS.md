@@ -21,6 +21,11 @@
 - Текст-шейдер `Custom/Text/Shimmer` (`Assets/Shaders/TextShimmer.shader`) — URP-порт TMP SDF (face/outline/underlay, stencil UI-масок, clip rect) + 7 эффектов, режим — свойство `_EffectMode` (1 — блик, 2 — перелив по тексту, 3 — аврора, 4 — смена цвета, 5 — шумовой блик, 6 — радужный шум, 7 — плазма). Режимы 2,3,4,6,7 идут по палитре цветов: `_FxColor1..4` (HDR, до 4 стопов) + `_FxColorCount`, `_HueShift` — сдвиг по палитре; без палитры HSV больше нет. Параметры шумов: `_NoiseScale`, `_NoiseOctaves`, `_NoiseContrast`. **Обводка — дилатацией атласа** (сэмпл вокруг глифа, `_OutlineWidth` ≈ ширина×8px): работает с битовыми атласами (в проекте все шрифты битовые — `TMP_Bitmap` + Alpha8) и при малом масштабе; пороги SDF клампаются к 0, чтобы не было заливки квада. Анимация через `_Time` (в Scene view — «Animated Materials»). Кастомный инспектор — `UI.Editor.TextFxShaderGUI`.
 - `Tools/Text FX` (`UI.Editor.TextFxTools`) — тулбокс: пресеты перелива, применение к выделенным `TMP_Text` (каждый текст получает свой материал), создание `.mat` в `Assets/Shaders/Materials/TextFx/` (существующий файл пресета обновляется, а не дублируется). Пресеты копируют свойства исходного материала (атлас, SDF-параметры) — работают с любым `TMP_FontAsset`. `Tools/Text FX/Create Materials for All Presets` перегенерирует материалы всех пресетов.
 
+## Рейтинговые забеги (supabase)
+- Deno-тесты: `deno test --no-lock -A supabase/tests/`.
+- `/runs/{id}/finish` делает только быстрые проверки (`verifyQuick`); полную проверку делает cron `POST /tasks/deep-verify` над расшифрованными логами (`verifyDeep`). Подробности — `Assets/Docs/GameDesign/08_Leaderboard_Implementation.md`, раздел 5a.
+- Чанки шифруются на клиенте (`RunLogCrypto.cs`) публичным RSA-ключом; секрет `RUN_LOG_PRIVATE_KEY` только на сервере. Ключи — `supabase/tools/gen_log_key.ts`; приватный ключ не коммитить. Читать `run_chunks` напрямую нельзя: `payload` = null, лог в `envelope` (расшифровка — `_shared/logcrypto.ts`). После правок миграций применить `20261217000000_run_log_encryption.sql`.
+
 ## Аудио
 - Имена звуков — константы в `AudioConst` (`Assets/Scripts/Constants/Constants.cs`), полный список — `AudioConst.AllSounds`. Библиотека — `Assets/Infos/AudioLibrary.asset`.
 - Конвенция имён: файл называется точно как константа (`PlayerDeadSound.wav`) и кидается в `Assets/Audio/SFX/`.

@@ -71,6 +71,8 @@ namespace Projectiles
                         (_owner.transform.position - _trigger.transform.position).normalized *
                         Definition.OwnerForce,
                         ForceMode2D.Impulse);
+                    LumpMeatMovable ownerMovable = _owner.GetComponent<LumpMeatMovable>();
+                    if (ownerMovable != null) ownerMovable.ResetDashCooldown();
                 }
 
                 if (_hasOwner && rb2Dtr != null)

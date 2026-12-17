@@ -122,6 +122,7 @@ namespace Leaderboard
         }
 
         public bool Configured => _config != null;
+        public string LogPublicKey => _config?.LogPublicKey;
 
         // ---------- auth
 
@@ -133,7 +134,10 @@ namespace Leaderboard
             var req = Request("POST", _config.SupabaseUrl + "/auth/v1/otp",
                 JsonUtility.ToJson(new OtpRequest { email = email, create_user = true }));
             yield return req.SendWebRequest();
-            done(Collect(req));
+            var result = Collect(req);
+            if (!result.ok)
+                Debug.LogWarning($"LeaderboardClient OTP request failed: {result.status} {result.error} {result.body}");
+            done(result);
         }
 
         public IEnumerator VerifyCode(string email, string code, Action<Result> done)
@@ -300,7 +304,7 @@ namespace Leaderboard
                 yield return SignedPost(entry.path, entry.body, r => result = r);
                 if (result == null) yield break;
                 if (result.ok || result.status == 204 || result.Conflict || result.status == 401
-                    || result.status == 403)
+                    || result.status == 403 || result.status == 400 || result.status == 413)
                 {
                     // Delivered, idempotent replay, or permanently refused.
                     if (!result.ok)

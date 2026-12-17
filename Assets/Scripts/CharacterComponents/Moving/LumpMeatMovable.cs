@@ -139,6 +139,12 @@ namespace CharacterComponents.Moving
             character.rb2D.AddForce(transform.right.normalized * power, ForceMode2D.Impulse);
         }
 
+        public void ResetDashCooldown()
+        {
+            _dashDelayDelayTimer = 0;
+            MessageBroker.Default.Publish(new UpdateDashTimerEvent { DashTimer = 0 });
+        }
+
         public void Dash(Vector2 v2)
         {
             if (_dashDelayDelayTimer > 0) return;
