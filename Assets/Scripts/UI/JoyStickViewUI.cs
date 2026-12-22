@@ -38,6 +38,7 @@ namespace UI
         [SerializeField] private float gooWaist = 0.3f;
         [SerializeField] private float gooFlare = 0.6f;
         [SerializeField] private float gooWobble = 0.12f;
+        [SerializeField] private float gooPixelSize = 4f;
 
         [SerializeField] private JoyStickGooUI gooPrefab;
 
@@ -125,7 +126,7 @@ namespace UI
                                                 + imageStickBg.rectTransform.right * Radius(imageStickBg) * 0.6f;
             gooPrefab.enabled = true;
             gooPrefab.Setup(imageStickBg.rectTransform, Radius(imageStickBg), gooColor,
-                imageStick.rectTransform, Radius(imageStick), gooColor, gooWaist, gooFlare, 0f);
+                imageStick.rectTransform, Radius(imageStick), gooColor, gooWaist, gooFlare, 0f, gooPixelSize);
         }
 
         [ContextMenu("Reset Preview")]
@@ -171,7 +172,7 @@ namespace UI
 
             Color gc = Color.Lerp(gooColor, gooOpenColor, t);
             _goo.Setup(imageStickBg.rectTransform, Radius(imageStickBg), gc,
-                imageStick.rectTransform, Radius(imageStick), gc, gooWaist, gooFlare, gooWobble);
+                imageStick.rectTransform, Radius(imageStick), gc, gooWaist, gooFlare, gooWobble, gooPixelSize);
         }
     }
 }
