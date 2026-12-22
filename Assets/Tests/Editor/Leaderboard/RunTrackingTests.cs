@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Bootstrapper;
 using Leaderboard;
 using NUnit.Framework;
@@ -203,10 +203,8 @@ namespace LeaderboardTests
             Assert.AreEqual(GameMode.Training, session.Current.Mode);
             Assert.AreEqual(4, session.Current.Hp);
             Assert.IsEmpty(session.Current.UpgradeIds);
-            Assert.AreEqual(0, session.Current.TrainingStage);
             session.StartOpenWorld();
             Assert.AreEqual(GameMode.OpenWorld, session.Current.Mode);
-            Assert.IsFalse(session.TrainingStagePending);
         }
 
         [Test]
@@ -219,28 +217,12 @@ namespace LeaderboardTests
             Assert.AreEqual(GameMode.None, session.Current.Mode);
             Assert.AreEqual(5, session.Current.Hp);
             Assert.IsEmpty(session.Current.UpgradeIds);
-            Assert.IsFalse(session.TrainingStagePending);
-            Assert.IsFalse(session.TrainingCompleted);
-            Assert.IsFalse(session.CompleteTrainingStage(3));
         }
 
         [Test]
         public void SessionRejectsInvalidConfiguration()
         {
             Assert.Throws<ArgumentOutOfRangeException>(() => new GameSessionState(0));
-            var session = new GameSessionState(4);
-            session.StartTraining();
-            Assert.Throws<ArgumentOutOfRangeException>(() => session.CompleteTrainingStage(0));
-        }
-
-        [Test]
-        public void PendingTrainingStageCannotBeCompletedTwice()
-        {
-            var session = new GameSessionState(4);
-            session.StartTraining();
-            Assert.IsTrue(session.CompleteTrainingStage(3));
-            Assert.IsFalse(session.CompleteTrainingStage(3));
-            Assert.AreEqual(1, session.Current.TrainingStage);
         }
 
         [Test]
@@ -309,48 +291,42 @@ namespace LeaderboardTests
         }
 
         [Test]
-        public void TrainingCannotCarryHealthUpgradesOrStageIntoOpenWorld()
+        public void TrainingCannotCarryHealthOrUpgradesIntoOpenWorld()
         {
             var session = new GameSessionState(4);
             session.StartTraining();
             session.Current.Hp = 7;
             session.Current.UpgradeIds.Add(3);
-            session.CompleteTrainingStage(3);
             session.StartOpenWorld();
             Assert.AreEqual(GameMode.OpenWorld, session.Current.Mode);
             Assert.AreEqual(4, session.Current.Hp);
             Assert.IsEmpty(session.Current.UpgradeIds);
-            Assert.AreEqual(0, session.Current.TrainingStage);
-            Assert.IsFalse(session.TrainingStagePending);
         }
 
         [Test]
-        public void EachTrainingLessonHasFreshResourcesAndTheCourseEnds()
+        public void EveryTrainingStartGivesFreshResources()
         {
             var session = new GameSessionState(4);
             session.StartTraining();
             session.Current.Hp = 1;
             session.Current.UpgradeIds.Add(2);
-            Assert.IsTrue(session.CompleteTrainingStage(2));
-            Assert.IsFalse(session.CompleteTrainingStage(2));
+            session.End();
             session.StartTraining();
-            Assert.AreEqual(1, session.Current.TrainingStage);
+            Assert.AreEqual(GameMode.Training, session.Current.Mode);
             Assert.AreEqual(4, session.Current.Hp);
             Assert.IsEmpty(session.Current.UpgradeIds);
-            Assert.IsFalse(session.CompleteTrainingStage(2));
-            Assert.IsTrue(session.TrainingCompleted);
-            Assert.AreEqual(GameMode.None, session.Current.Mode);
         }
 
         [Test]
-        public void ExitOrDeathDiscardsRunAndTrainingRestartsFromFirstLesson()
+        public void ExitOrDeathDiscardsRunAndTrainingStartsFresh()
         {
             var session = new GameSessionState(4);
             session.StartTraining();
-            session.CompleteTrainingStage(3);
+            session.Current.Hp = 2;
             session.End();
             session.StartTraining();
-            Assert.AreEqual(0, session.Current.TrainingStage);
+            Assert.AreEqual(4, session.Current.Hp);
+            Assert.IsEmpty(session.Current.UpgradeIds);
             session.StartOpenWorld();
             var previous = session.Current;
             previous.Hp = 1;
@@ -360,15 +336,6 @@ namespace LeaderboardTests
             previous.UpgradeIds.Add(5);
             Assert.AreEqual(4, session.Current.Hp);
             Assert.IsEmpty(session.Current.UpgradeIds);
-        }
-
-        [Test]
-        public void OpenWorldCannotAdvanceTraining()
-        {
-            var session = new GameSessionState(4);
-            session.StartOpenWorld();
-            Assert.IsFalse(session.CompleteTrainingStage(3));
-            Assert.AreEqual(GameMode.OpenWorld, session.Current.Mode);
         }
 
         private static LocalRunResult Result(long height) => new LocalRunResult

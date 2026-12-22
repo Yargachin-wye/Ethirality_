@@ -65,8 +65,7 @@ namespace Bootstrapper
             {
                 GameAnalytics.NewProgressionEvent(
                     GAProgressionStatus.Fail, 
-                    $"{GameSession.Instance.State.Mode}_round",
-                    GameSession.Instance.State.TrainingStage);
+                    $"{GameSession.Instance.State.Mode}_round");
             }
         }
 
@@ -85,7 +84,6 @@ namespace Bootstrapper
             GameAnalytics.NewProgressionEvent(
                 GAProgressionStatus.Start,
                 $"{GameSession.Instance.State.Mode}_run",
-                GameSession.Instance.State.TrainingStage,
                 RunFields());
         }
 
@@ -94,7 +92,6 @@ namespace Bootstrapper
             GameAnalytics.NewProgressionEvent(
                 GAProgressionStatus.Complete,
                 $"{GameSession.Instance.State.Mode}_run",
-                GameSession.Instance.State.TrainingStage,
                 RunFields());
         }
 
@@ -102,8 +99,7 @@ namespace Bootstrapper
         {
             GameAnalytics.NewProgressionEvent(
                 GAProgressionStatus.Start,
-                $"{GameSession.Instance.State.Mode}_round",
-                GameSession.Instance.State.TrainingStage);
+                $"{GameSession.Instance.State.Mode}_round");
             _isRound = true;
         }
 
@@ -111,8 +107,7 @@ namespace Bootstrapper
         {
             GameAnalytics.NewProgressionEvent(
                 GAProgressionStatus.Complete,
-                $"{GameSession.Instance.State.Mode}_round",
-                GameSession.Instance.State.TrainingStage);
+                $"{GameSession.Instance.State.Mode}_round");
             _isRound = false;
         }
         

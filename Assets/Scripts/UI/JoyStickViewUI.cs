@@ -30,8 +30,18 @@ namespace UI
         [SerializeField] private float pulseSpeed = 14f;
         [SerializeField] private float pulseAmount = 0.07f;
         [SerializeField] private float shakeAmount = 3f;
-        [SerializeField] private float stickTravel = 0.35f;
+        [SerializeField] private float stickTravel = 0.6f;
 
+        [Header("Goo")]
+        [SerializeField] private Color gooColor = new(0.75f, 0.7f, 0.7f, 0.6f);
+        [SerializeField] private Color gooOpenColor = new(0.54f, 0.16f, 0.11f, 0.9f);
+        [SerializeField] private float gooWaist = 0.3f;
+        [SerializeField] private float gooFlare = 0.6f;
+        [SerializeField] private float gooWobble = 0.12f;
+
+        [SerializeField] private JoyStickGooUI gooPrefab;
+
+        private JoyStickGooUI _goo;
         private Inputer _inputer;
         private bool _active;
         private bool _open;
@@ -42,6 +52,25 @@ namespace UI
 
         private void Start()
         {
+            _goo = gooPrefab;
+            if (_goo == null)
+            {
+                var gooObject = new GameObject("Goo", typeof(RectTransform), typeof(CanvasRenderer), typeof(JoyStickGooUI));
+                gooObject.layer = imageStick.gameObject.layer;
+                _goo = gooObject.GetComponent<JoyStickGooUI>();
+            }
+            else if (!_goo.gameObject.scene.IsValid()) _goo = Instantiate(_goo);
+
+            var gooRect = _goo.rectTransform;
+            gooRect.SetParent(imageStick.rectTransform.parent, false);
+            gooRect.anchorMin = Vector2.zero;
+            gooRect.anchorMax = Vector2.one;
+            gooRect.offsetMin = gooRect.offsetMax = Vector2.zero;
+            gooRect.localScale = Vector3.one;
+            gooRect.SetSiblingIndex(imageStick.rectTransform.GetSiblingIndex());
+            _goo.raycastTarget = false;
+            _goo.enabled = false;
+
             _inputer = Inputer.Instance;
             _inputer.OnInputFreeze += Freeze;
             _inputer.OnInputLook += Look;
@@ -74,7 +103,43 @@ namespace UI
         {
             imageStick.enabled = b;
             imageStickBg.enabled = b;
+            if (_goo != null) _goo.enabled = b;
         }
+
+#if UNITY_EDITOR
+        [ContextMenu("Preview Goo")]
+        private void PreviewGoo()
+        {
+            if (gooPrefab == null || !gooPrefab.gameObject.scene.IsValid())
+            {
+                Debug.LogWarning("Preview Goo: assign a Goo object from the scene (not the prefab asset) to Goo Prefab");
+                return;
+            }
+
+            UnityEditor.Undo.RecordObject(imageStick.rectTransform, "Preview Goo");
+            UnityEditor.Undo.RecordObject(imageStickBg.rectTransform, "Preview Goo");
+            imageStickBg.rectTransform.anchoredPosition = Vector2.zero;
+            imageStickBg.rectTransform.localScale = Vector3.one * closedBgScale;
+            imageStick.rectTransform.localScale = Vector3.one * closedStickScale;
+            imageStick.rectTransform.position = imageStickBg.rectTransform.position
+                                                + imageStickBg.rectTransform.right * Radius(imageStickBg) * 0.6f;
+            gooPrefab.enabled = true;
+            gooPrefab.Setup(imageStickBg.rectTransform, Radius(imageStickBg), gooColor,
+                imageStick.rectTransform, Radius(imageStick), gooColor, gooWaist, gooFlare, 0f);
+        }
+
+        [ContextMenu("Reset Preview")]
+        private void ResetPreview()
+        {
+            UnityEditor.Undo.RecordObject(imageStick.rectTransform, "Reset Preview");
+            imageStick.rectTransform.anchoredPosition = Vector2.zero;
+            imageStick.rectTransform.localScale = Vector3.one;
+            imageStickBg.rectTransform.localScale = Vector3.one;
+            if (gooPrefab != null) gooPrefab.enabled = false;
+        }
+#endif
+
+        private static float Radius(Image image) => image.rectTransform.rect.width * 0.5f * image.rectTransform.lossyScale.x;
 
         private void Update()
         {
@@ -103,6 +168,10 @@ namespace UI
             _stickOffset = Vector2.Lerp(_stickOffset, target, 1f - Mathf.Exp(-40f * dt));
             Vector2 shake = open ? Random.insideUnitCircle * (shakeAmount * t) : Vector2.zero;
             imageStick.rectTransform.position = (Vector2)imageStickBg.rectTransform.position + _stickOffset + shake;
+
+            Color gc = Color.Lerp(gooColor, gooOpenColor, t);
+            _goo.Setup(imageStickBg.rectTransform, Radius(imageStickBg), gc,
+                imageStick.rectTransform, Radius(imageStick), gc, gooWaist, gooFlare, gooWobble);
         }
     }
 }

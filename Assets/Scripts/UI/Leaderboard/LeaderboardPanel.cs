@@ -103,29 +103,9 @@ namespace UI.LeaderboardPanel
             UpdateTimer();
         }
 
-        private static DateTime? ParseUtc(string s) =>
-            !string.IsNullOrEmpty(s) && DateTime.TryParse(s,
-                System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AdjustToUniversal, out var d) ? d : (DateTime?)null;
-
-        private static string FormatSpan(TimeSpan t)
-        {
-            if (t < TimeSpan.Zero) t = TimeSpan.Zero;
-            return t.TotalDays >= 1
-                ? $"{(int)t.TotalDays}д {t.Hours:00}:{t.Minutes:00}:{t.Seconds:00}"
-                : $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}";
-        }
-
         private void UpdateTimer()
         {
-            var now = DateTime.UtcNow;
-            string text = null;
-            if (seasonOpensUtc.HasValue && now < seasonOpensUtc.Value)
-                text = $"До начала сезона: {FormatSpan(seasonOpensUtc.Value - now)}";
-            else if (seasonClosesUtc.HasValue)
-                text = now < seasonClosesUtc.Value
-                    ? $"До конца сезона: {FormatSpan(seasonClosesUtc.Value - now)}"
-                    : "Сезон завершён";
+            string text = SeasonTimer.Describe(seasonOpensUtc, seasonClosesUtc);
             if (text == lastTimerText) return;
             lastTimerText = text;
             timerText.gameObject.SetActive(text != null);
@@ -297,8 +277,8 @@ namespace UI.LeaderboardPanel
             }
             var board = parsed.leaderboard;
             titleText.text = $"{board.ruleset_id} · seed {board.seed}";
-            seasonOpensUtc = ParseUtc(board.opens_at);
-            seasonClosesUtc = board.status == "open" ? ParseUtc(board.closes_at) : null;
+            seasonOpensUtc = SeasonTimer.ParseUtc(board.opens_at);
+            seasonClosesUtc = board.status == "open" ? SeasonTimer.ParseUtc(board.closes_at) : null;
             lastTimerText = null;
             UpdateTimer();
             if (board.status != "open")

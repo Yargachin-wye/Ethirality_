@@ -26,8 +26,6 @@ namespace CharacterComponents.Moving
 
         private bool _isFreeze;
         private bool _isDash;
-        private bool _isFirstFreeze = true;
-        private float _gravityScale;
         private Vector2 _lookDirection;
         private float _dashTimer = 0;
         private float _dashDelayDelayTimer = 0;
@@ -86,9 +84,16 @@ namespace CharacterComponents.Moving
                         Mathf.Clamp01(Time.fixedDeltaTime * rotationSpeed)));
                 }
 
-                character.rb2D.velocity = Vector2.Lerp(character.rb2D.velocity, Vector2.zero,
-                    1 - decelerationRate);
+                character.rb2D.velocity = FreezeVelocity(character.rb2D.velocity);
             }
+        }
+
+        private Vector2 FreezeVelocity(Vector2 velocity)
+        {
+            float deceleration = 1 - decelerationRate;
+            velocity.x = Mathf.Lerp(velocity.x, 0, deceleration);
+            if (velocity.y > 0) velocity.y = Mathf.Lerp(velocity.y, 0, deceleration);
+            return velocity;
         }
 
         public void Look(Vector2 direction)
@@ -109,24 +114,6 @@ namespace CharacterComponents.Moving
         {
             _isFreeze = freeze;
             _lookDirection = Vector2.zero;
-
-            if (_isFreeze)
-            {
-                character.rb2D.gravityScale = 0;
-                if (_isFirstFreeze)
-                {
-                    _isFirstFreeze = false;
-                }
-            }
-            else
-            {
-                if (!_isFirstFreeze)
-                {
-                    _isFirstFreeze = true;
-                }
-
-                character.rb2D.gravityScale = _gravityScale;
-            }
         }
 
         public void Push(Vector2 v2, float power)
@@ -160,7 +147,6 @@ namespace CharacterComponents.Moving
 
         public override void Init()
         {
-            _gravityScale = character.rb2D.gravityScale;
             MessageBroker.Default.Publish(new UpdateDashTimerEvent { DashTimer = 0 });
         }
 

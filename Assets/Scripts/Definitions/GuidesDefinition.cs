@@ -13,7 +13,7 @@ namespace Definitions
         [SerializeField, HideInInspector] private int resId;
 
         public string guideName;
-        public string description;
+        [TextArea(5, 15)] public string description;
         public VideoClip clip;
         public RenderTexture texture;
         public Vector2 size = new Vector2(440f, 440f);

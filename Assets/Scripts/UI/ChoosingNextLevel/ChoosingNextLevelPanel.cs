@@ -22,13 +22,20 @@ namespace UI.ChoosingNextLevel
         [SerializeField] private Button randomLevelBtn;
         [SerializeField] private Button openWorldLevelBtn;
         [SerializeField] private Button backBtn;
-        [SerializeField] private Image fieldDifficulty;
         [SerializeField] private Button rankedStartBtn;
         [SerializeField] private Button leaderboardBtn;
         [SerializeField] private TMP_Text rankedStatusText;
         [SerializeField] private Button accountBtn;
         private bool _loading;
         private TMP_Text _trainingLabel;
+        [Header("Season timer")]
+        [SerializeField] private TMP_Text seasonTimerText;
+        [Tooltip("Ranked button label; found automatically if empty.")]
+        [SerializeField] private TMP_Text _rankedLabel;
+        private string _lastRankedLabel;
+        private bool _fetchingSeason;
+
+        private const string RankedTitle = "Рейтинговый забег";
 
         public override void Awake()
         {
@@ -48,8 +55,9 @@ namespace UI.ChoosingNextLevel
                 rankedStartBtn.GetComponent<RectTransform>().anchoredPosition =
                     source.anchoredPosition - new Vector2(0, source.rect.height + 12f);
                 var label = rankedStartBtn.GetComponentInChildren<TMP_Text>(true);
-                if (label != null) label.text = "Рейтинговый забег";
+                if (label != null) label.text = RankedTitle;
             }
+            if (_rankedLabel == null) _rankedLabel = rankedStartBtn.GetComponentInChildren<TMP_Text>(true);
             rankedStartBtn.onClick.RemoveAllListeners();
             rankedStartBtn.onClick.AddListener(StartRanked);
 
@@ -101,15 +109,50 @@ namespace UI.ChoosingNextLevel
         {
         }
 
+        private void Update()
+        {
+            if (!IsActive || (_rankedLabel == null && seasonTimerText == null)) return;
+            UpdateRankedLabel();
+        }
+
+        // Season countdown lives on the ranked button as a second line.
+        private void UpdateRankedLabel()
+        {
+            string timer = SeasonTimer.Describe();
+            if (seasonTimerText != null)
+            {
+                if (timer != _lastRankedLabel)
+                {
+                    _lastRankedLabel = timer;
+                    seasonTimerText.gameObject.SetActive(timer != null);
+                    if (timer != null) seasonTimerText.text = timer;
+                }
+            }
+            else
+            {
+                string text = timer == null ? RankedTitle : $"{RankedTitle}\n{timer}";
+                if (text != _lastRankedLabel)
+                {
+                    _lastRankedLabel = text;
+                    _rankedLabel.text = text;
+                }
+            }
+            var client = LeaderboardClient.Instance;
+            bool configured = client != null && client.Configured;
+            rankedStartBtn.interactable = configured && !_loading && !SeasonTimer.NotStarted
+                && Application.internetReachability != NetworkReachability.NotReachable;
+        }
+
+        private IEnumerator FetchSeason(LeaderboardClient client)
+        {
+            _fetchingSeason = true;
+            yield return SeasonTimer.Fetch(client);
+            _fetchingSeason = false;
+        }
+
         protected override void OnPanelEnable()
         {
-            var session = GameSession.Instance.Session;
-            int count = ResManager.Instance.DifficultyLevelPacks.Length;
-            fieldDifficulty.fillAmount = count > 0 ? (float)session.Current.TrainingStage / count : 0;
-            if (_trainingLabel != null)
-                _trainingLabel.text = session.TrainingStagePending
-                    ? $"Обучение: урок {session.Current.TrainingStage + 1}\nБез рейтинга"
-                    : "Обучение\nБез рейтинга";
+            if (_trainingLabel != null) _trainingLabel.text = "Обучение\nБез рейтинга";
             RefreshRankedState();
         }
 
@@ -119,7 +162,9 @@ namespace UI.ChoosingNextLevel
             bool configured = client != null && client.Configured;
             bool online = Application.internetReachability != NetworkReachability.NotReachable;
             bool signedIn = configured && client.IsSignedIn;
-            rankedStartBtn.interactable = configured && online && !_loading;
+            rankedStartBtn.interactable = configured && online && !_loading && !SeasonTimer.NotStarted;
+            if (signedIn && online && !_fetchingSeason && gameObject.activeInHierarchy)
+                StartCoroutine(FetchSeason(client));
             if (rankedStatusText != null)
                 rankedStatusText.text = !configured ? "Рейтинг недоступен"
                     : !online ? "Нет сети"
@@ -160,10 +205,8 @@ namespace UI.ChoosingNextLevel
         {
             if (!IsActive || _loading) return;
             AudioManager.Instance.PlayUISound(AudioConst.UiClick);
-            var session = GameSession.Instance.Session;
-            int stage = session.TrainingStagePending ? session.Current.TrainingStage : 0;
-            if (!TrySelectLevel(stage, true, out string scene)) return;
-            session.StartTraining();
+            if (!TrySelectLevel(true, out string scene)) return;
+            GameSession.Instance.Session.StartTraining();
             StartCoroutine(StartLevel(scene));
         }
 
@@ -171,7 +214,7 @@ namespace UI.ChoosingNextLevel
         {
             if (!IsActive || _loading) return;
             AudioManager.Instance.PlayUISound(AudioConst.UiClick);
-            if (!TrySelectLevel(0, false, out string scene)) return;
+            if (!TrySelectLevel(false, out string scene)) return;
             GameSession.Instance.Session.StartOpenWorld();
             StartCoroutine(StartLevel(scene));
         }
@@ -211,7 +254,7 @@ namespace UI.ChoosingNextLevel
                 RefreshRankedState();
                 yield break;
             }
-            if (!TrySelectLevel(0, false, out string scene))
+            if (!TrySelectLevel(false, out string scene))
             {
                 RankedRunService.Abandon();
                 _loading = false;
@@ -222,12 +265,12 @@ namespace UI.ChoosingNextLevel
             StartCoroutine(StartLevel(scene));
         }
 
-        private bool TrySelectLevel(int stage, bool training, out string scene)
+        private bool TrySelectLevel(bool training, out string scene)
         {
             scene = null;
             var packs = ResManager.Instance.DifficultyLevelPacks;
-            if (stage < 0 || stage >= packs.Length) return false;
-            var levels = training ? packs[stage].randomLevelName : packs[stage].openWorldLevelName;
+            if (packs.Length == 0) return false;
+            var levels = training ? packs[0].randomLevelName : packs[0].openWorldLevelName;
             if (levels == null || levels.Length == 0) return false;
             scene = levels[Random.Range(0, levels.Length)].levelName;
             if (!string.IsNullOrEmpty(scene) && Application.CanStreamedLevelBeLoaded(scene)) return true;
@@ -242,10 +285,7 @@ namespace UI.ChoosingNextLevel
             yield return StartCoroutine(sceneLoader.Load(nextLevelName));
             MessageBroker.Default.Publish(new OpenUiPanelEvent { PanelName = UiConst.GamePlay });
             MessageBroker.Default.Publish(new StartRoundEvent());
-            if (GameSession.Instance.State.TrainingStage == 0)
-            {
-                MessageBroker.Default.Publish(new GameStartEvent());
-            }
+            MessageBroker.Default.Publish(new GameStartEvent());
 
             yield return new WaitForSeconds(0.1f);
             if (GameSession.Instance.State.Mode == GameMode.Training

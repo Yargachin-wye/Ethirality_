@@ -69,10 +69,11 @@ namespace Bootstrapper
         {
             if (_ending || GameSession.Instance.State.Mode != GameMode.Training) return;
             _ending = true;
-            StartCoroutine(LeaveToLobby(() => GameSession.Instance.Session.CompleteTrainingStage(
-                ResManager.Instance.DifficultyLevelPacks.Length)
-                ? UiConst.ChoosingNextLevel
-                : UiConst.MainMenu));
+            StartCoroutine(LeaveToLobby(() =>
+            {
+                GameSession.Instance.Session.End();
+                return UiConst.MainMenu;
+            }));
         }
 
         public void ExitToMenu()

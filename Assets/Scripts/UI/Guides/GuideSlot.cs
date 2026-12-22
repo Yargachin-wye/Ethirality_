@@ -1,4 +1,4 @@
-﻿using Definitions;
+using Definitions;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -17,26 +17,67 @@ namespace UI.Guides
         [SerializeField] private GameObject plug;
 
         private GuidesPanel _guidesPanel;
-        private GuideInfo _guideInfo;
+        private GuideInfo _guideInfo; 
+        private bool _playing;
 
         private void Awake()
         {
+            videoPlayer.playOnAwake = false;
+            videoPlayer.prepareCompleted += OnPrepared;
+            videoPlayer.seekCompleted += OnSeekCompleted;
             playButton.onClick.AddListener(Play);
-            Play();
+        }
+
+        private void OnEnable()
+        {
+            ShowPreview();
+        }
+
+        private void OnDestroy()
+        {
+            videoPlayer.prepareCompleted -= OnPrepared;
+            videoPlayer.seekCompleted -= OnSeekCompleted;
+        }
+
+        private void OnPrepared(VideoPlayer vp)
+        {
+            if (!isActiveAndEnabled || _playing) return;
+            vp.Play();
+            vp.Pause();
+        }
+
+        private void ShowPreview()
+        {
+            if (_guideInfo == null || _playing) return;
+            plug.SetActive(true);
+            if (videoPlayer.isPrepared) OnPrepared(videoPlayer);
+            else videoPlayer.Prepare();
         }
 
         public void Play()
         {
-            
+            if (!isActiveAndEnabled) return;
             _guidesPanel.StopAll();
+            _playing = true;
             videoPlayer.Play();
             plug.SetActive(false);
         }
 
         public void Stop()
         {
-            videoPlayer.Stop();
+            _playing = false;
             plug.SetActive(true);
+            if (!isActiveAndEnabled) return;
+            if (!videoPlayer.isPrepared) return;
+            videoPlayer.Pause();
+            videoPlayer.frame = 0;
+        }
+
+        private void OnSeekCompleted(VideoPlayer vp)
+        {
+            if (!isActiveAndEnabled || _playing) return;
+            vp.Play();
+            vp.Pause();
         }
 
         public void Init(GuideInfo guideInfo, GuidesPanel guidesPanel)
@@ -50,9 +91,7 @@ namespace UI.Guides
             videoPlayer.clip = guideInfo.clip;
             videoPlayer.targetTexture = guideInfo.texture;
             rawImage.texture = guideInfo.texture;
-            Debug.Log("Assigned texture: " + guideInfo.texture.name);
-            videoPlayer.Prepare();
-            videoPlayer.Play();
+            ShowPreview();
         }
     }
 }
